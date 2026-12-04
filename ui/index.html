@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Claude Switch</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f3f3f3; --panel: #ffffff; --line: #d6d6d6; --text: #1b1b1b; --muted: #646464;
+    --btn: #fdfdfd; --btn-hover: #f0f0f0; --btn-line: #cfcfcf;
+    --accent: #0f6cbd; --accent-hover: #115ea3; --accent-text: #ffffff;
+    --sel: #cfe4fa; --sel-text: #0b2a47; --row-hover: #eef4fb; --warn: #9a5b00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #202020; --panel: #2a2a2a; --line: #3d3d3d; --text: #f2f2f2; --muted: #a8a8a8;
+      --btn: #333333; --btn-hover: #3d3d3d; --btn-line: #4a4a4a;
+      --accent: #479ef5; --accent-hover: #62abf5; --accent-text: #10202f;
+      --sel: #1f4468; --sel-text: #ffffff; --row-hover: #303840; --warn: #f2c661;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 14px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    background: var(--bg); color: var(--text);
+    user-select: none; cursor: default; overflow: hidden;
+    display: grid; gap: 10px 12px; padding: 12px;
+    grid-template: "list side" minmax(0, 1fr) "dir dir" auto "status status" auto / minmax(0, 1fr) 210px;
+  }
+
+  #list {
+    grid-area: list; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+    overflow: auto; outline: none;
+  }
+  #list:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th {
+    position: sticky; top: 0; background: var(--panel); text-align: left; font-weight: 600; font-size: 12px;
+    color: var(--muted); padding: 7px 10px; border-bottom: 1px solid var(--line);
+  }
+  td { padding: 7px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  th:first-child, td:first-child { width: 34px; text-align: center; padding-left: 6px; padding-right: 0; color: #d9870b; }
+  th:nth-child(2) { width: 24%; }
+  th:nth-child(4) { width: 28%; }
+  tbody tr:hover { background: var(--row-hover); }
+  tbody tr.sel { background: var(--sel); color: var(--sel-text); }
+  td.none { color: var(--muted); font-style: italic; }
+  tr.sel td.none { color: inherit; }
+
+  #side { grid-area: side; display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding: 1px; }
+  button {
+    font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--btn-line);
+    border-radius: 5px; padding: 6px 12px; min-height: 32px; white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: var(--btn-hover); }
+  button:disabled { opacity: .45; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: var(--accent-text);
+    font-weight: 600; min-height: 44px; margin-bottom: 2px;
+  }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .gap { margin-top: 12px; }
+  label.field { color: var(--muted); font-size: 12px; }
+  input[type=text] {
+    font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--btn-line);
+    border-radius: 5px; padding: 5px 8px; min-height: 30px; width: 100%; min-width: 0; user-select: text;
+  }
+  label.check { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--muted); line-height: 1.3; }
+  label.check input { margin: 1px 0 0; accent-color: var(--accent); }
+
+  #dir { grid-area: dir; display: flex; gap: 8px; align-items: center; }
+  #dir label { flex: none; }
+  #dir button { flex: none; min-width: 96px; }
+  #status { grid-area: status; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 18px; }
+  #status.warn { color: var(--warn); font-weight: 600; }
+
+  dialog {
+    border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text);
+    padding: 18px 20px 14px; max-width: min(460px, 86vw); box-shadow: 0 12px 40px rgba(0,0,0,.3);
+  }
+  dialog::backdrop { background: rgba(0,0,0,.3); }
+  dialog h1 { font-size: 15px; margin: 0 0 8px; }
+  dialog p { margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; }
+  dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
+  dialog button { min-width: 84px; }
+</style>
+</head>
+<body>
+  <div id="list" tabindex="0" role="listbox" aria-label="Profiles">
+    <table>
+      <thead><tr><th title="Default account">★</th><th>Profile</th><th>Account</th><th>Organization</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div id="side">
+    <button id="run" class="primary">Launch Claude</button>
+    <button id="login">Log in again</button>
+    <button id="logout">Log out</button>
+    <button id="default">Set as default</button>
+    <button id="folder">Open profile folder</button>
+    <button id="delete">Delete profile</button>
+    <label class="field gap" for="newName">New account:</label>
+    <input type="text" id="newName" placeholder="name, e.g. work" spellcheck="false" autocomplete="off" maxlength="60">
+    <button id="add">Add and log in</button>
+    <label class="check gap"><input type="checkbox" id="private"><span id="privateText">Open login in a private window</span></label>
+  </div>
+
+  <div id="dir">
+    <label for="workDir">Start in folder:</label>
+    <input type="text" id="workDir" spellcheck="false" autocomplete="off">
+    <button id="browse">Browse…</button>
+  </div>
+  <div id="status"></div>
+
+  <dialog id="dlg">
+    <h1 id="dlgTitle">Claude Switch</h1>
+    <p id="dlgText"></p>
+    <menu><button id="dlgYes" class="primary" style="min-height:32px;margin:0">OK</button><button id="dlgNo">Cancel</button></menu>
+  </dialog>
+
+<script>
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+const HINT = 'Double-click or press Enter to launch.  ★ = default account for the claude command in new terminals.';
+
+let state = { profiles: [], privateBrowser: null, apiKeySet: false };
+let selected = 'default';
+let busy = false;
+
+// ---------- dialogs ----------
+function dialog(text, { confirm = false, yes = 'OK', no = 'Cancel', title = 'Claude Switch' } = {}) {
+  return new Promise((resolve) => {
+    const d = $('dlg');
+    $('dlgTitle').textContent = title;
+    $('dlgText').textContent = text;
+    $('dlgYes').textContent = yes;
+    $('dlgNo').textContent = no;
+    $('dlgNo').hidden = !confirm;
+    d.returnValue = '';
+    $('dlgYes').onclick = () => d.close('yes');
+    $('dlgNo').onclick = () => d.close('');
+    d.onclose = () => resolve(d.returnValue === 'yes');
+    d.showModal();
+    (confirm ? $('dlgNo') : $('dlgYes')).focus();
+  });
+}
+const showError = (e) => dialog(String(e), { title: 'Claude Switch' });
+
+function status(text, warn = false) {
+  $('status').textContent = text;
+  $('status').title = text;
+  $('status').classList.toggle('warn', warn);
+}
+
+// ---------- list ----------
+function current() { return state.profiles.find((p) => p.name === selected); }
+
+function render() {
+  if (!current()) selected = 'default';
+  const rows = $('rows');
+  rows.replaceChildren(...state.profiles.map((p) => {
+    const tr = document.createElement('tr');
+    tr.dataset.name = p.name;
+    tr.setAttribute('role', 'option');
+    tr.classList.toggle('sel', p.name === selected);
+    tr.setAttribute('aria-selected', p.name === selected);
+    const cells = [p.isDefault ? '★' : '', p.name, p.email || '— not logged in —', p.org];
+    cells.forEach((text, i) => {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (i > 0) td.title = text;
+      if (i === 2 && !p.email) td.className = 'none';
+      tr.append(td);
+    });
+    return tr;
+  }));
+  const p = current();
+  $('run').disabled = $('login').disabled = $('folder').disabled = !p;
+  $('logout').disabled = !p || !p.email;
+  $('default').disabled = !p || p.isDefault;
+  $('delete').disabled = !p || p.name === 'default';
+  $('private').disabled = !state.privateBrowser;
+  $('privateText').textContent = state.privateBrowser
+    ? `Open login in a private ${state.privateBrowser} window (to pick another account)`
+    : 'Private-window login is not available for your default browser';
+}
+
+function select(name, scroll = true) {
+  selected = name;
+  render();
+  if (scroll) $('rows').querySelector('tr.sel')?.scrollIntoView({ block: 'nearest' });
+}
+
+async function refresh(keep) {
+  state = await invoke('get_state');
+  if (keep) selected = keep;
+  if (document.activeElement !== $('workDir')) $('workDir').value = state.workDir;
+  $('private').checked = state.privateLogin && !!state.privateBrowser;
+  render();
+}
+
+// ---------- actions ----------
+async function guard(fn) {
+  if (busy || $('dlg').open) return;
+  busy = true;
+  try { await fn(); } catch (e) { await showError(e); await refresh().catch(() => {}); }
+  finally { busy = false; }
+}
+
+const workDir = () => $('workDir').value.trim();
+
+const doRun = () => guard(async () => {
+  const p = current(); if (!p) return;
+  await invoke('launch', { profile: p.name, workDir: workDir() });
+  if (state.apiKeySet) status('Warning: ANTHROPIC_API_KEY / AUTH_TOKEN is set and overrides the profile login.', true);
+  else status(`Launched Claude Code with profile "${p.name}".`);
+});
+
+async function startLogin(name) {
+  const priv = $('private').checked && !!state.privateBrowser;
+  if (!priv) {
+    const ok = await dialog(
+      'The login page opens in your normal browser, and claude.ai will silently use the account that is already signed in there.\n\n' +
+      'To log in with a DIFFERENT account: do not approve in that tab. Copy the link printed in the login window ' +
+      '("If the browser didn\'t open, visit: …") and paste it into a private / incognito window instead.',
+      { confirm: true, yes: 'Continue', title: 'Before you log in' });
+    if (!ok) return false;
+  }
+  await invoke('login', { profile: name, workDir: workDir(), private: priv });
+  status(priv
+    ? `Logging in to "${name}": a private ${state.privateBrowser} window opens. Sign in with the account you want, then come back here.`
+    : `Logging in to "${name}": finish in the browser, then come back here.`);
+  return true;
+}
+
+const doLogin = () => guard(async () => { const p = current(); if (p) await startLogin(p.name); });
+
+const doLogout = () => guard(async () => {
+  const p = current(); if (!p) return;
+  if (!await dialog(`Log out of ${p.email} in profile "${p.name}"?`, { confirm: true, yes: 'Log out' })) return;
+  await invoke('logout', { profile: p.name, workDir: workDir() });
+  status(`Logging out of "${p.name}".`);
+});
+
+const doDefault = () => guard(async () => {
+  const p = current(); if (!p) return;
+  await invoke('set_default', { profile: p.name });
+  await refresh(p.name);
+  status(`Default account: "${p.name}". Takes effect in new terminal windows.`);
+});
+
+const doFolder = () => guard(async () => { const p = current(); if (p) await invoke('open_folder', { profile: p.name }); });
+
+const doDelete = () => guard(async () => {
+  const p = current(); if (!p || p.name === 'default') return;
+  const ok = await dialog(`Delete profile "${p.name}"?\n\nIts login, settings and session history will be removed.`,
+    { confirm: true, yes: 'Delete' });
+  if (!ok) return;
+  await invoke('delete_profile', { profile: p.name });
+  await refresh('default');
+  status(`Profile "${p.name}" deleted.`);
+});
+
+const doAdd = () => guard(async () => {
+  const raw = $('newName').value.trim();
+  if (!raw) { $('newName').focus(); status('Enter a name for the new account, e.g. work.'); return; }
+  const name = await invoke('add_profile', { name: raw });
+  $('newName').value = '';
+  await refresh(name);
+  status(`Profile "${name}" created.`);
+  await startLogin(name);
+});
+
+const doBrowse = () => guard(async () => {
+  const picked = await invoke('browse', { current: workDir() });
+  if (picked) { $('workDir').value = picked; status('Folder saved.'); }
+});
+
+const saveDir = () => invoke('save_work_dir', { dir: workDir() });
+
+// ---------- wiring ----------
+$('run').onclick = doRun;
+$('login').onclick = doLogin;
+$('logout').onclick = doLogout;
+$('default').onclick = doDefault;
+$('folder').onclick = doFolder;
+$('delete').onclick = doDelete;
+$('add').onclick = doAdd;
+$('browse').onclick = doBrowse;
+$('private').onchange = () => invoke('set_private_login', { on: $('private').checked });
+$('workDir').onchange = saveDir;
+
+$('rows').addEventListener('mousedown', (e) => {
+  const tr = e.target.closest('tr'); if (tr) select(tr.dataset.name, false);
+});
+$('rows').addEventListener('dblclick', (e) => { if (e.target.closest('tr')) doRun(); });
+
+$('list').addEventListener('keydown', (e) => {
+  const names = state.profiles.map((p) => p.name);
+  const i = names.indexOf(selected);
+  const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: names.length - 1 }[e.key];
+  if (to !== undefined) { e.preventDefault(); select(names[Math.max(0, Math.min(names.length - 1, to))]); }
+  else if (e.key === 'Enter') { e.preventDefault(); doRun(); }
+  else if (e.key === 'Delete') { e.preventDefault(); doDelete(); }
+});
+$('newName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
+$('workDir').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); saveDir(); status('Folder saved.'); }
+});
+
+document.addEventListener('contextmenu', (e) => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+// Keep it feeling like an app, not a page: no reload / find / print / zoom shortcuts.
+document.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (k === 'f5' || k === 'f3' || k === 'f7' || (e.ctrlKey && ['r', 'f', 'g', 'p', 'u', 'j', '+', '-', '=', '0'].includes(k))) e.preventDefault();
+});
+document.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+
+window.__TAURI__.event.listen('refresh', () => { if (!busy) refresh().catch(() => {}); });
+
+refresh().then(() => {
+  status(state.apiKeySet ? 'Warning: ANTHROPIC_API_KEY / AUTH_TOKEN is set and overrides the profile login.' : HINT, state.apiKeySet);
+  $('list').focus();
+}).catch(showError);
+</script>
+</body>
+</html>

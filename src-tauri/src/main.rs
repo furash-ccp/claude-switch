@@ -493,8 +493,47 @@ fn add_profile(name: String) -> Result<String, String> {
     if let Some(p) = profiles().into_iter().find(|p| p.eq_ignore_ascii_case(&name)) {
         return Err(format!("Profile \"{p}\" already exists."));
     }
-    fs::create_dir_all(root().join(&name)).map_err(|e| format!("Could not create the profile:\n{e}"))?;
+    let dir = root().join(&name);
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create the profile:\n{e}"))?;
+    share_history(&dir);
     Ok(name)
+}
+
+// ---------- shared chat history ----------
+
+/// Claude Code keeps chat transcripts in `<config dir>\projects`. With a separate folder per
+/// profile, chats made under one profile are missing under the other (the desktop app lists
+/// them but cannot open them). So a new profile's `projects` is a junction to the default
+/// profile's folder: logins stay separate, history is one.
+/// Best effort: if the junction cannot be made, the profile just keeps its own history.
+fn share_history(profile: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let target = home().join(".claude").join("projects");
+    let link = profile.join("projects");
+    if link.exists() || fs::create_dir_all(&target).is_err() {
+        return;
+    }
+    // A junction needs no admin rights or Developer Mode (unlike a symlink); std cannot make one.
+    let done = Command::new("cmd.exe")
+        .arg("/c")
+        .arg("mklink")
+        .arg("/J")
+        .arg(&link)
+        .arg(&target)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    match done {
+        Ok(o) if o.status.success() => log(&format!("history: {} -> {}", link.display(), target.display())),
+        Ok(o) => log(&format!("history: mklink failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => log(&format!("history: mklink failed: {e}")),
+    }
+}
+
+fn is_link(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
 }
 
 #[tauri::command(async)]
@@ -513,6 +552,17 @@ fn delete_profile(profile: String) -> Result<(), String> {
         let _ = user_env_set(None);
     }
     let _ = fs::remove_file(temp_dir().join(format!("{profile}.cmd")));
+    // Links inside the profile (the shared `projects` history, `skills`, ...) point at folders
+    // other profiles use. Remove the links themselves first and stop if one will not go, so
+    // deleting a profile can never reach into what a link points at.
+    for entry in fs::read_dir(&tomb).into_iter().flatten().flatten() {
+        let p = entry.path();
+        if is_link(&p) {
+            fs::remove_dir(&p).or_else(|_| fs::remove_file(&p)).map_err(|e| {
+                format!("The profile was removed from the list, but a link inside it could not be removed:\n{}\n\n{e}", p.display())
+            })?;
+        }
+    }
     fs::remove_dir_all(&tomb)
         .map_err(|e| format!("The profile was removed from the list, but some files could not be deleted:\n{}\n\n{e}", tomb.display()))
 }
@@ -569,4 +619,39 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Claude Switch");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new profile shares the default history, and deleting the profile leaves it alone.
+    #[test]
+    fn profile_shares_history_and_delete_keeps_it() {
+        let fake_home = env::temp_dir().join(format!("claude-switch-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&fake_home);
+        fs::create_dir_all(&fake_home).unwrap();
+        env::set_var("USERPROFILE", &fake_home);
+
+        let shared = fake_home.join(".claude").join("projects");
+        fs::create_dir_all(shared.join("some-project")).unwrap();
+        let chat = shared.join("some-project").join("chat.jsonl");
+        fs::write(&chat, "{}").unwrap();
+
+        let name = add_profile("work".into()).unwrap();
+        let link = root().join(&name).join("projects");
+        assert!(is_link(&link), "projects must be a junction");
+        assert!(link.join("some-project").join("chat.jsonl").is_file(), "history visible through the profile");
+
+        // Written through the profile, it lands in the shared folder.
+        fs::write(link.join("some-project").join("new.jsonl"), "{}").unwrap();
+        assert!(shared.join("some-project").join("new.jsonl").is_file());
+
+        delete_profile(name.clone()).unwrap();
+        assert!(!root().join(&name).exists(), "profile folder is gone");
+        assert!(chat.is_file(), "shared history survives deleting the profile");
+        assert!(shared.join("some-project").join("new.jsonl").is_file());
+
+        let _ = fs::remove_dir_all(&fake_home);
+    }
 }

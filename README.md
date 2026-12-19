@@ -29,6 +29,8 @@ Claude Code reads its config, login and history from the folder in `CLAUDE_CONFI
 | `default` | `%USERPROFILE%\.claude` | unset |
 | `<name>` | `%USERPROFILE%\.claude-profiles\<name>` | that folder |
 
+Chat history is shared: a new profile's `projects` folder is a junction to `%USERPROFILE%\.claude\projects`, so chats stay available whichever profile is the default. Logins and settings stay separate. Deleting a profile removes the junction, never the shared history. Profiles made with 1.0.0 keep their own `projects` folder.
+
 Account e-mail and organization are read from each profile's `.claude.json`. Credentials are only ever touched by `claude auth login` / `logout`.
 
 Files the app writes:

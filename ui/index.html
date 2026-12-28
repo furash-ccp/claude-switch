@@ -256,7 +256,7 @@ const doFolder = () => guard(async () => { const p = current(); if (p) await inv
 
 const doDelete = () => guard(async () => {
   const p = current(); if (!p || p.name === 'default') return;
-  const ok = await dialog(`Delete profile "${p.name}"?\n\nIts login, settings and session history will be removed.`,
+  const ok = await dialog(`Delete profile "${p.name}"?\n\nIts login and settings will be removed. Shared chat history is kept.`,
     { confirm: true, yes: 'Delete' });
   if (!ok) return;
   await invoke('delete_profile', { profile: p.name });

@@ -12,7 +12,7 @@ $version = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).versi
 $name = "ClaudeSwitch-$version-portable-win-x64.zip"
 New-Item -ItemType Directory -Force release | Out-Null
 Remove-Item "release\$name" -ErrorAction SilentlyContinue
-Compress-Archive -Path ClaudeSwitch.exe, README.md, INSTRUCTIONS.ru.md -DestinationPath "release\$name" -CompressionLevel Optimal
+Compress-Archive -Path ClaudeSwitch.exe, README.md, INSTRUCTIONS.md, INSTRUCTIONS.ru.md -DestinationPath "release\$name" -CompressionLevel Optimal
 $hash = (Get-FileHash "release\$name" -Algorithm SHA256).Hash.ToLower()
 "$hash  $name" | Set-Content release\SHA256SUMS.txt
 "Built: ClaudeSwitch.exe ({0:N0} bytes), release\$name" -f (Get-Item ClaudeSwitch.exe).Length
